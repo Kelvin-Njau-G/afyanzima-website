@@ -1,5 +1,5 @@
 /**
- * Cashless M-Pesa code check — Metabase card 3437.
+ * Cashless M-Pesa code check — Metabase card 437 (was 3437 on old instance).
  *
  * Every pharmacy bill payment should carry a unique M-Pesa code that exists in
  * the paybill feed and covers the bill. The card does the matching in BigQuery
@@ -11,7 +11,7 @@
  * fetch it on its own after the main page has loaded.
  */
 
-export const CODE_CHECK_CARD = 3437;
+export const CODE_CHECK_CARD = 437;
 
 export type CodeCheckFacility = {
   facility: string;
