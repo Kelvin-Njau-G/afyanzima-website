@@ -9,8 +9,7 @@ import { CODE_CHECK_CARD, parseCodeCheck } from '@/lib/dashboard/code-check';
 export const maxDuration = 60;
 
 const BASE = process.env.METABASE_URL!.replace(/\/$/, '');
-const MB_USER = process.env.METABASE_USER!;
-const MB_PASS = process.env.METABASE_PASSWORD!;
+const MB_KEY = process.env.METABASE_API_KEY!;
 
 type MbCol = { name: string; display_name: string; base_type: string };
 type MbResult = { data: { cols: MbCol[]; rows: unknown[][] } };
@@ -19,7 +18,7 @@ function mbFetch(path: string, body?: object, token?: string): Promise<unknown> 
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : undefined;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['X-Metabase-Session'] = token;
+    headers['x-api-key'] = MB_KEY;
     if (payload) headers['Content-Length'] = String(Buffer.byteLength(payload));
 
     const url = new URL(BASE + path);
@@ -105,10 +104,10 @@ function ordersQuery(q: { from?: string; to?: string; org?: string; extra?: unkn
   if (q.org)  filter.push(['=', F.org, q.org]);
   if (q.extra) filter.push(...q.extra);
   return {
-    database: 5,
+    database: 2,
     type: 'query',
     query: {
-      'source-table': 'card__1788',
+      'source-table': 'card__52',
       filter,
       aggregation: q.aggregation,
       ...(q.breakout ? { breakout: q.breakout } : {}),
@@ -144,19 +143,19 @@ function parseTopProducts(res: MbResult | null) {
 function missedSalesQuery(from: string, to: string) {
   const adjusted = (unit: string) => ['expression', 'Adjusted Time', { 'base-type': 'type/DateTimeWithLocalTZ', 'temporal-unit': unit }];
   return {
-    database: 5,
+    database: 2,
     type: 'query',
     query: {
-      'source-table': 735,
+      'source-table': 11,
       expressions: {
-        'Adjusted Time': ['datetime-subtract', ['field', 10461, { 'base-type': 'type/DateTimeWithLocalTZ' }], 3, 'hour'],
+        'Adjusted Time': ['datetime-subtract', ['field', 92, { 'base-type': 'type/DateTimeWithLocalTZ' }], 3, 'hour'],
       },
       filter: ['and',
         ['>=', adjusted('minute'), `${from}T00:00:00`],
         ['<',  adjusted('minute'), `${to}T00:00:00`],
       ],
-      aggregation: [['count'], ['sum', ['field', 10455, { 'base-type': 'type/Float' }]]], // estimated lost sale value
-      breakout: [adjusted('day'), ['field', 10457, { 'base-type': 'type/Text' }]],       // pharmacy name
+      aggregation: [['count'], ['sum', ['field', 105, { 'base-type': 'type/Float' }]]], // estimated lost sale value
+      breakout: [adjusted('day'), ['field', 94, { 'base-type': 'type/Text' }]],       // pharmacy name
     },
   };
 }
@@ -209,8 +208,7 @@ export async function POST(req: NextRequest) {
   const monthLabel  = new Date(Date.UTC(yy, mm - 1, 1)).toLocaleDateString('en-GB', { month: 'long', year: 'numeric', timeZone: 'UTC' });
   const billsFrom   = addDays(todayStr, -3);
 
-  const auth = (await mbFetch('/api/session', { username: MB_USER, password: MB_PASS })) as { id: string };
-  const token = auth.id;
+  const token = '';
   const dataset = (q: object) => mbFetch('/api/dataset', q, token) as Promise<MbResult>;
   const card    = (id: number) => mbFetch(`/api/card/${id}/query`, {}, token) as Promise<MbResult>;
 
@@ -240,9 +238,9 @@ export async function POST(req: NextRequest) {
         breakout: [F.time('day'), F.org],
       })),
       dataset(topProducts(monthStart, monthEnd)),
-      card(2507),                                   // inventory value by class
-      card(1661),                                   // monthly restock value
-      safe('reconciliation', card(3431)),           // revenue vs collections, month to date
+      card(122),                                   // inventory value by class (old 2507)
+      card(174),                                   // monthly restock value (old 1661)
+      safe('reconciliation', card(235)),           // revenue vs collections, month to date (old 3431)
       safe('staff discounts (daily)', dataset(ordersQuery({
         from: monthStart, to: monthEnd,
         extra: [['!=', F.discount, 0]],
@@ -256,7 +254,7 @@ export async function POST(req: NextRequest) {
         breakout: [F.org, F.staff],
       }))),
       safe('missed sales', dataset(missedSalesQuery(monthStart, monthEnd))),
-      safe('unpaid bills', card(2824)),
+      safe('unpaid bills', card(79)),   // old 2824
       // Every previous month, per facility: net revenue, gross profit and the
       // number of days that had sales.
       safe('history', dataset(ordersQuery({

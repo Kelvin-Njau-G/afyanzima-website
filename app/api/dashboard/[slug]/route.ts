@@ -10,8 +10,7 @@ import { CODE_CHECK_CARD, parseCodeCheck } from '@/lib/dashboard/code-check';
 export const maxDuration = 60;
 
 const BASE = process.env.METABASE_URL!.replace(/\/$/, '');
-const MB_USER = process.env.METABASE_USER!;
-const MB_PASS = process.env.METABASE_PASSWORD!;
+const MB_KEY = process.env.METABASE_API_KEY!;
 
 const QAALANE_SLUG = 'qaalane';
 
@@ -22,7 +21,7 @@ function mbFetch(path: string, body?: object, token?: string): Promise<unknown> 
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : undefined;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['X-Metabase-Session'] = token;
+    headers['x-api-key'] = MB_KEY;
     if (payload) headers['Content-Length'] = String(Buffer.byteLength(payload));
     const url = new URL(BASE + path);
     const options = { hostname: url.hostname, path: url.pathname + url.search, method: body ? 'POST' : 'GET', headers };
@@ -90,10 +89,10 @@ function desiredColRank(col: MbCol): number {
  */
 function topProductsQuery(facilityName: string, monthStart: string, monthEnd: string, limit = 2000) {
   return {
-    database: 5,
+    database: 2,
     type: 'query',
     query: {
-      'source-table': 'card__1788',
+      'source-table': 'card__52',
       filter: ['and',
         ['=', ['field', 'Department', { 'base-type': 'type/Text' }], 'Pharmacy'],
         ['=', ['field', 'Organization_Name', { 'base-type': 'type/Text' }], facilityName],
@@ -126,10 +125,10 @@ function topProductsQuery(facilityName: string, monthStart: string, monthEnd: st
  */
 function monthsWithSalesQuery(facilityName: string) {
   return {
-    database: 5,
+    database: 2,
     type: 'query',
     query: {
-      'source-table': 'card__1788',
+      'source-table': 'card__52',
       filter: ['and',
         ['=', ['field', 'Department', { 'base-type': 'type/Text' }], 'Pharmacy'],
         ['=', ['field', 'Organization_Name', { 'base-type': 'type/Text' }], facilityName],
@@ -151,10 +150,10 @@ function monthsWithSalesQuery(facilityName: string) {
  */
 function dailySeriesQuery(facilityName: string, from: string, toExclusive: string) {
   return {
-    database: 5,
+    database: 2,
     type: 'query',
     query: {
-      'source-table': 'card__1788',
+      'source-table': 'card__52',
       filter: ['and',
         ['=', ['field', 'Department', { 'base-type': 'type/Text' }], 'Pharmacy'],
         ['=', ['field', 'Organization_Name', { 'base-type': 'type/Text' }], facilityName],
@@ -185,10 +184,10 @@ function dailySeriesQuery(facilityName: string, from: string, toExclusive: strin
  */
 function dailyByProductQuery(facilityName: string, from: string, toExclusive: string) {
   return {
-    database: 5,
+    database: 2,
     type: 'query',
     query: {
-      'source-table': 'card__3191',
+      'source-table': 'card__85',
       filter: ['and',
         ['=', ['field', 'Organization_Name', { 'base-type': 'type/Text' }], facilityName],
         ['>=', ['field', 'Cart_Time', { 'base-type': 'type/DateTimeWithLocalTZ' }], `${from}T00:00:00`],
@@ -301,8 +300,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   // own after the rest of the dashboard has loaded.
   if (body?.codeCheck) {
     try {
-      const auth = (await mbFetch('/api/session', { username: MB_USER, password: MB_PASS })) as { id: string };
-      const res = (await mbFetch(`/api/card/${CODE_CHECK_CARD}/query`, {}, auth.id)) as MbResult;
+      const res = (await mbFetch(`/api/card/${CODE_CHECK_CARD}/query`, {}, '')) as MbResult;
       const codeCheck = parseCodeCheck(res, facilityName);
       if (codeCheck) return NextResponse.json({ codeCheck });
     } catch (e) {
@@ -387,21 +385,20 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   const monthEnd = windowTo;
   const monthEndExclusive = windowEndExclusive;
 
-  const auth = (await mbFetch('/api/session', { username: MB_USER, password: MB_PASS })) as { id: string };
-  const token = auth.id;
+  const token = '';
 
   const isQaalane = slug === QAALANE_SLUG;
 
   // Parallel fetch all cards
   const fetches: Promise<unknown>[] = [
-    mbFetch('/api/card/2262/query', {}, token),   // 0: daily revenue per facility
-    mbFetch('/api/card/2536/query', {}, token),   // 1: discounts / net revenue
-    mbFetch('/api/card/2410/query', {}, token),   // 2: gross margin %
+    mbFetch('/api/card/75/query', {}, token),   // 0: daily revenue per facility (old 2262)
+    mbFetch('/api/card/91/query', {}, token),   // 1: discounts / net revenue (old 2536)
+    mbFetch('/api/card/90/query', {}, token),   // 2: gross margin % (old 2410)
     mbFetch('/api/dataset', topProductsQuery(facilityName, monthStart, monthEndExclusive, 2000), token), // 3: all products sold this month
-    mbFetch('/api/card/2507/query', {}, token),   // 4: inventory value by class
-    mbFetch('/api/card/1661/query', {}, token),   // 5: monthly restock value
-    mbFetch('/api/card/3193/query', {}, token),   // 6: daily COGS & profit
-    mbFetch('/api/card/3191/query', {}, token),   // 7: daily sales by product
+    mbFetch('/api/card/122/query', {}, token),   // 4: inventory value by class (old 2507)
+    mbFetch('/api/card/174/query', {}, token),   // 5: monthly restock value (old 1661)
+    mbFetch('/api/card/59/query', {}, token),   // 6: daily COGS & profit (old 3193)
+    mbFetch('/api/card/85/query', {}, token),   // 7: daily sales by product (old 3191)
     mbFetch('/api/dataset', monthsWithSalesQuery(facilityName), token),                       // 8: months with sales
     mbFetch('/api/dataset', dailySeriesQuery(facilityName, windowFrom, windowEndExclusive), token), // 9: daily revenue + profit
     // Column names inside a saved card can be renamed, so a failure here is
@@ -411,7 +408,7 @@ export async function POST(req: NextRequest, { params }: { params: { slug: strin
   ];
   if (isQaalane) {
     fetches.push(mbFetch('/api/dataset', topProductsQuery(facilityName, monthStart, monthEndExclusive, 500), token)); // 11
-    fetches.push(mbFetch('/api/card/2501/query', {}, token)); // 12
+    fetches.push(mbFetch('/api/card/108/query', {}, token)); // 12 (old 2501)
   }
 
   const results = await Promise.all(fetches) as MbResult[];

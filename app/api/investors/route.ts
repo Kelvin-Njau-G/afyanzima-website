@@ -22,10 +22,9 @@ import { portalDb } from '@/lib/portal/db';
 export const maxDuration = 60;
 
 const BASE = process.env.METABASE_URL!.replace(/\/$/, '');
-const MB_USER = process.env.METABASE_USER!;
-const MB_PASS = process.env.METABASE_PASSWORD!;
+const MB_KEY = process.env.METABASE_API_KEY!;
 
-const STOCK_CARD = 3438;
+const STOCK_CARD = 438; // was 3438 on old instance
 const START_MONTH = '2026-01';
 const WEEKS = 26;
 const ACTIVE_WINDOW_DAYS = 14;
@@ -61,7 +60,7 @@ function mbFetch(path: string, body?: object, token?: string): Promise<unknown> 
   return new Promise((resolve, reject) => {
     const payload = body ? JSON.stringify(body) : undefined;
     const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (token) headers['X-Metabase-Session'] = token;
+    headers['x-api-key'] = MB_KEY;
     if (payload) headers['Content-Length'] = String(Buffer.byteLength(payload));
     const url = new URL(BASE + path);
     const req = https.request(
@@ -132,17 +131,16 @@ export async function POST(req: NextRequest) {
   const firstWeek = addDays(thisMonday, -7 * WEEKS);
   const queryFrom = firstWeek < `${START_MONTH}-01` ? firstWeek : `${START_MONTH}-01`;
 
-  const auth = (await mbFetch('/api/session', { username: MB_USER, password: MB_PASS })) as { id: string };
-  const token = auth.id;
+  const token = '';
   const dataset = (q: object) => mbFetch('/api/dataset', q, token) as Promise<MbResult>;
 
   let dailyRes: MbResult, catRes: MbResult, stockRows: Array<Record<string, unknown>>;
   try {
     [dailyRes, catRes, stockRows] = await Promise.all([
       dataset({
-        database: 5, type: 'query',
+        database: 2, type: 'query',
         query: {
-          'source-table': 'card__1788',
+          'source-table': 'card__52',
           filter: ['and', PHARMACY, ['>=', T('minute'), `${queryFrom}T00:00:00`], ['<', T('minute'), `${today}T00:00:00`]],
           aggregation: [['sum', NET], ['sum', F('Profit', 'type/Float')], ['sum', F('COGS', 'type/Float')], ['distinct', F('Order_Number')]],
           breakout: [T('day'), F('Organization_Name')],
@@ -150,9 +148,9 @@ export async function POST(req: NextRequest) {
         },
       }),
       dataset({
-        database: 5, type: 'query',
+        database: 2, type: 'query',
         query: {
-          'source-table': 'card__1788',
+          'source-table': 'card__52',
           filter: ['and', PHARMACY, ['>=', T('minute'), `${START_MONTH}-01T00:00:00`], ['<', T('minute'), `${currentMonth}-01T00:00:00`]],
           aggregation: [['sum', NET], ['sum', F('Profit', 'type/Float')],
             ['sum-where', NET, ['or', ...INJECTABLE_WORDS.map((w) => ['contains', F('Product'), w, { 'case-sensitive': false }])]]],
