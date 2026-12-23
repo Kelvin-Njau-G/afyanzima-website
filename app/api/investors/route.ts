@@ -14,6 +14,11 @@ import { portalDb } from '@/lib/portal/db';
  *                            source as the internal overview dashboard
  *   card 3438                month-end pharmacy stock at cost, for stock turnover
  *
+ * The current month is included as a month to date plus a month-end projection:
+ * net revenue so far + the remaining days at each active facility's average of the
+ * last 30 completed days (counted from its first sale if it opened more recently).
+ * Today is never counted, as it is still in progress.
+ *
  * Facilities are whatever card 1788 reports. "Active" means the facility sold
  * something in the last 14 days, so a facility that leaves drops out of the
  * facility table on its own while its history stays in the network figures.
@@ -28,6 +33,7 @@ const STOCK_CARD = 438; // was 3438 on old instance
 const START_MONTH = '2026-01';
 const WEEKS = 26;
 const ACTIVE_WINDOW_DAYS = 14;
+const RATE_WINDOW_DAYS = 30;
 
 // SHA-256 of the investor password (the password itself is not in the repo).
 // Set INVESTOR_PASSWORD_HASH in Vercel to change it without a code change.
@@ -151,7 +157,7 @@ export async function POST(req: NextRequest) {
         database: 2, type: 'query',
         query: {
           'source-table': 'card__52',
-          filter: ['and', PHARMACY, ['>=', T('minute'), `${START_MONTH}-01T00:00:00`], ['<', T('minute'), `${currentMonth}-01T00:00:00`]],
+          filter: ['and', PHARMACY, ['>=', T('minute'), `${START_MONTH}-01T00:00:00`], ['<', T('minute'), `${today}T00:00:00`]],
           aggregation: [['sum', NET], ['sum', F('Profit', 'type/Float')],
             ['sum-where', NET, ['or', ...INJECTABLE_WORDS.map((w) => ['contains', F('Product'), w, { 'case-sensitive': false }])]]],
           breakout: [T('month'), F('Organization_Name'), F('sku_category')],
@@ -195,11 +201,17 @@ export async function POST(req: NextRequest) {
     m = mo === 12 ? `${y + 1}-01` : `${y}-${String(mo + 1).padStart(2, '0')}`;
   }
 
+  // The current month joins the list once it has at least one completed day with sales.
+  const daysDone = Number(today.slice(8, 10)) - 1;
+  if (daily.some((d) => d.date.slice(0, 7) === currentMonth && d.net > 0)) months.push(currentMonth);
+  /** Days of the month that count: all of them, or the completed ones for the current month. */
+  const daysCounted = (m: string) => (m === currentMonth ? daysDone : daysInMonth(m));
+
   type FacMonth = Day & { days: number };
   const byOrgMonth = new Map<string, FacMonth>(); // `${org}|YYYY-MM`
   for (const d of daily) {
     const m = d.date.slice(0, 7);
-    if (m < START_MONTH || m >= currentMonth) continue;
+    if (m < START_MONTH) continue;
     const k = `${d.org}|${m}`;
     const a = byOrgMonth.get(k) ?? { net: 0, gp: 0, cogs: 0, orders: 0, days: 0 };
     a.net += d.net; a.gp += d.gp; a.cogs += d.cogs; a.orders += d.orders;
@@ -231,6 +243,21 @@ export async function POST(req: NextRequest) {
       return { net: a.net + f.net, gp: a.gp + f.gp, orders: a.orders + f.orders };
     }, { net: 0, gp: 0, orders: 0 });
 
+  // ── Current-month projection, per active facility ──────────────────────────
+  const daysLeft = daysInMonth(currentMonth) - daysDone; // includes today
+  const rateFrom = addDays(today, -RATE_WINDOW_DAYS);
+  /** Average net revenue per calendar day over the last 30 completed days, or since the first sale. */
+  function dailyRate(org: string): number {
+    const sold = daily.filter((d) => d.org === org && d.net > 0);
+    if (!sold.length) return 0;
+    const first = sold.reduce((a, d) => (d.date < a ? d.date : a), sold[0].date);
+    const from = first > rateFrom ? first : rateFrom;
+    const days = Math.round((Date.parse(today) - Date.parse(from)) / 86_400_000);
+    return daily.filter((d) => d.org === org && d.date >= from).reduce((a, d) => a + d.net, 0) / days;
+  }
+  const projectedNet = (org: string) =>
+    (byOrgMonth.get(`${org}|${currentMonth}`)?.net ?? 0) + (active.has(org) ? dailyRate(org) * daysLeft : 0);
+
   // ── Category mix (active facilities) ───────────────────────────────────────
   const cats = new Map<string, Map<string, { net: number; gp: number }>>(); // month → group → figures
   const injectables = new Map<string, Map<string, { inj: number; net: number }>>(); // month → org → figures
@@ -255,14 +282,19 @@ export async function POST(req: NextRequest) {
     const net = sumOf(orgs, m);
     const prevOrgs = orgsIn(prevMonth(m));
     const prev = months.includes(prevMonth(m)) ? sumOf(prevOrgs, prevMonth(m)) : null;
-    const days = daysInMonth(m);
+    const isCurrent = m === currentMonth;
+    const days = daysCounted(m);
     const perDay = net.net / days;
     const prevPerDay = prev ? prev.net / daysInMonth(prevMonth(m)) : null;
     const activeOrgs = orgs.filter((o) => active.has(o));
     const exitedOrgs = orgs.filter((o) => !active.has(o));
     const activeSum = sumOf(activeOrgs, m);
     const exitedSum = sumOf(exitedOrgs, m);
-    const turn = stockTurn(orgs, m);
+    const turn = stockTurn(orgs, m); // null for the current month: no month-end stock yet
+    // Facilities that have left keep what they sold this month; active ones are projected.
+    const projected = isCurrent
+      ? Array.from(new Set([...orgs, ...Array.from(active)])).reduce((a, o) => a + projectedNet(o), 0)
+      : null;
 
     const facilities = activeOrgs
       .map((org) => {
@@ -273,6 +305,7 @@ export async function POST(req: NextRequest) {
         return {
           facility: org,
           net: round(f.net),
+          projectedNet: isCurrent ? round(projectedNet(org)) : null,
           perDay: round(fPerDay),
           perDayChangePct: pPerDay ? one(((fPerDay - pPerDay) / pPerDay) * 100) : null,
           // New = didn't trade the month before (unknown for the first month shown)
@@ -301,8 +334,11 @@ export async function POST(req: NextRequest) {
     return {
       month: m,
       days,
+      // Set for the current month only: every other figure is then month to date.
+      projection: projected == null ? null : { net: round(projected), daysInMonth: daysInMonth(m) },
       net: round(net.net),
-      netChangePct: prev?.net ? one(((net.net - prev.net) / prev.net) * 100) : null,
+      // The current month compares its projection, not a part month, with the month before.
+      netChangePct: prev?.net ? one((((projected ?? net.net) - prev.net) / prev.net) * 100) : null,
       perDay: round(perDay),
       perDayChangePct: prevPerDay ? one(((perDay - prevPerDay) / prevPerDay) * 100) : null,
       marginPct: pct1(net.gp, net.net),
