@@ -233,6 +233,9 @@ export default function InvestorDashboard() {
   const prev = data.monthly[data.monthly.indexOf(m) - 1];
   const vs = prev ? `vs ${monthShort(prev.month)}` : 'vs prior month';
   const topCat = Math.max(1, ...m.categories.map((c) => c.net));
+  // Products without a category in Metabase all land in the catch-all group. When it holds nearly
+  // everything the categories are missing at the source, so the breakdown is hidden.
+  const hasCategories = m.categories.some((c) => c.group !== 'Personal care & supplies' && (c.sharePct ?? 0) >= 10);
   const proj = m.projection;
   const toDate = proj ? ', to date' : '';
   const kpis = [
@@ -374,21 +377,23 @@ export default function InvestorDashboard() {
 
         {/* Category mix */}
         <p className="mb-2.5 text-xs font-medium uppercase tracking-widest text-gray-400">
-          What we sell · share of net revenue and margin, active facilities, {monthLong(m.month)}{proj && ' to date'}
+          What we sell · {hasCategories && 'share of net revenue and margin, '}active facilities, {monthLong(m.month)}{proj && ' to date'}
         </p>
-        <div className="mb-3 rounded-xl border border-gray-100 bg-white p-5">
-          {m.categories.map((c) => (
-            <div key={c.group} className="grid grid-cols-[9.5rem_minmax(0,1fr)_3rem_4.5rem] items-center gap-3 py-1.5 text-sm sm:grid-cols-[12rem_minmax(0,1fr)_3rem_5rem]">
-              <span className="text-gray-800">{c.group}</span>
-              <div className="h-2.5 rounded-sm bg-[#1D9E75]" style={{ width: `${(c.net / topCat) * 100}%` }} />
-              <span className="text-right text-gray-900">{c.sharePct == null ? '—' : `${Math.round(c.sharePct)}%`}</span>
-              <span className="text-right text-gray-500">{c.marginPct == null ? '—' : `${Math.round(c.marginPct)}% GM`}</span>
-            </div>
-          ))}
-        </div>
+        {hasCategories && (
+          <div className="mb-3 rounded-xl border border-gray-100 bg-white p-5">
+            {m.categories.map((c) => (
+              <div key={c.group} className="grid grid-cols-[9.5rem_minmax(0,1fr)_3rem_4.5rem] items-center gap-3 py-1.5 text-sm sm:grid-cols-[12rem_minmax(0,1fr)_3rem_5rem]">
+                <span className="text-gray-800">{c.group}</span>
+                <div className="h-2.5 rounded-sm bg-[#1D9E75]" style={{ width: `${(c.net / topCat) * 100}%` }} />
+                <span className="text-right text-gray-900">{c.sharePct == null ? '—' : `${Math.round(c.sharePct)}%`}</span>
+                <span className="text-right text-gray-500">{c.marginPct == null ? '—' : `${Math.round(c.marginPct)}% GM`}</span>
+              </div>
+            ))}
+          </div>
+        )}
         {m.injectablesPct != null && (
           <p className="text-[11px] text-gray-500">
-            Injectables: {m.injectablesPct}% of net revenue across all categories
+            Injectables: {m.injectablesPct}% of net revenue{hasCategories && ' across all categories'}
             {m.injectablesTop.length > 0 && ` (${m.injectablesTop.map((x) => `${Math.round(x.sharePct)}% at ${shortName(x.facility)}`).join(', ')})`}.
           </p>
         )}
